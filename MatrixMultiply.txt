@@ -1,0 +1,120 @@
+import java.io.IOException;
+import java.util.*;
+import org.apache.hadoop.conf.Configuration;
+import org.apache.hadoop.fs.Path;
+import org.apache.hadoop.io.*;
+import org.apache.hadoop.mapreduce.*;
+import org.apache.hadoop.mapreduce.lib.input.FileInputFormat;
+import org.apache.hadoop.mapreduce.lib.output.FileOutputFormat;
+
+public class MatrixMultiply {
+
+
+    public static class MultiplyMapper
+            extends Mapper<LongWritable, Text, IntWritable, Text> {
+
+        private IntWritable outKey = new IntWritable();
+        private Text outValue = new Text();
+
+        @Override
+        public void map(LongWritable key, Text value, Context context)
+                throws IOException, InterruptedException {
+
+            String line = value.toString().trim();
+            if (line.isEmpty()) return;
+
+            String[] parts = line.split("\\s+");
+            if (parts.length < 4) return;
+
+            String matrix = parts[0];
+
+            if (matrix.equals("M")) {
+                int i = Integer.parseInt(parts[1]);
+                int j = Integer.parseInt(parts[2]);
+                String val = parts[3];
+                outKey.set(j);
+                outValue.set("M," + i + "," + val);
+                context.write(outKey, outValue);
+
+            } else if (matrix.equals("N")) {
+                int j = Integer.parseInt(parts[1]);
+                int k = Integer.parseInt(parts[2]);
+                String val = parts[3];
+                outKey.set(j);
+                outValue.set("N," + k + "," + val);
+                context.write(outKey, outValue);
+            }
+        }
+    }
+
+
+    public static class MultiplyReducer
+            extends Reducer<IntWritable, Text, Text, IntWritable> {
+
+        @Override
+        public void reduce(IntWritable key, Iterable<Text> values, Context context)
+                throws IOException, InterruptedException {
+
+            List<int[]> M = new ArrayList<>();
+            List<int[]> N = new ArrayList<>();
+
+            for (Text t : values) {
+                String[] data = t.toString().split(",");
+
+
+                if (data.length < 3) continue;
+                try {
+                    int index = Integer.parseInt(data[1]);
+                    int val   = Integer.parseInt(data[2]);
+                    if (data[0].equals("M")) {
+                        M.add(new int[]{index, val});
+                    } else {
+                        N.add(new int[]{index, val});
+                    }
+                } catch (NumberFormatException e) {
+                    continue; 
+                }
+            }
+
+   
+            Map<String, Integer> result = new HashMap<>();
+
+            for (int[] m : M) {
+                for (int[] n : N) {
+                    String cell   = m[0] + "," + n[0];
+                    int product   = m[1] * n[1];
+                    Integer current = result.get(cell);
+                    if (current == null) {
+                        result.put(cell, product);
+                    } else {
+                        result.put(cell, current + product);
+                    }
+                }
+            }
+
+        
+            for (Map.Entry<String, Integer> e : result.entrySet()) {
+                context.write(
+                    new Text(e.getKey()),
+                    new IntWritable(e.getValue())
+                );
+            }
+        }
+    }
+
+
+    public static void main(String[] args) throws Exception {
+        Configuration conf = new Configuration();
+        Job job = Job.getInstance(conf, "Matrix Multiply");
+        job.setJarByClass(MatrixMultiply.class);
+        job.setMapperClass(MultiplyMapper.class);
+        job.setReducerClass(MultiplyReducer.class);
+        job.setMapOutputKeyClass(IntWritable.class);
+        job.setMapOutputValueClass(Text.class);
+        job.setOutputKeyClass(Text.class);
+        job.setOutputValueClass(IntWritable.class);
+        FileInputFormat.addInputPath(job, new Path("input"));
+        FileOutputFormat.setOutputPath(job, new Path("output"));
+        System.exit(job.waitForCompletion(true) ? 0 : 1);
+    }
+}
